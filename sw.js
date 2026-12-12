@@ -1,6 +1,6 @@
 // Offline support: app files, libraries and MediaPipe models are cached on first use.
 // Transformers.js models (identifier, find, depth, describe) are cached by the library itself.
-const SHELL = 'nv-shell-v2';
+const SHELL = 'nv-shell-v3';
 const RUNTIME = 'nv-runtime-v1';
 const FILES = ['./', 'index.html', 'app.js', 'ai.js', 'mp.js', 'store.js', 'labels.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 const CACHE_HOSTS = ['cdn.jsdelivr.net', 'storage.googleapis.com'];

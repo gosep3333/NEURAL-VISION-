@@ -21,7 +21,10 @@ export async function fetchModel(url, onProgress) {
   return out;
 }
 
+let preferCPU = false;
+export function setPreferCPU(v) { preferCPU = !!v; }
 async function create(Cls, buf, opts) {
+  if (preferCPU) { const t = await Cls.createFromOptions(fileset, { ...opts, baseOptions: { modelAssetBuffer: buf, delegate: 'CPU' } }); t._delegate = 'CPU'; return t; }
   try {
     const t = await Cls.createFromOptions(fileset, { ...opts, baseOptions: { modelAssetBuffer: buf, delegate: 'GPU' } });
     t._delegate = 'GPU'; return t;

@@ -27,7 +27,7 @@ const DET_INFO = {
   lite2: { name: 'Accurate', sub: 'EfficientDet-Lite2 · FP16 · 448 px', score: 33.9, size: '≈12 MB' },
   lite2f32: { name: 'Max', sub: 'EfficientDet-Lite2 · FP32 · 448 px', score: 34.0, size: '≈23 MB' }
 };
-const DEF = { mode: 'detect', det: 'lite2', conf: 0.4, cap: 1280, auto: true, id: true, clip: 'b32', strict: 0.5, far: false, dist: false, outline: true, faceMesh: true, memory: true, debug: false, find: 'keys, headphones, water bottle' };
+const DEF = { camRes: '1080', mode: 'detect', det: 'lite2', conf: 0.4, cap: 1280, auto: true, id: true, clip: 'b32', strict: 0.5, far: false, dist: false, outline: true, faceMesh: true, memory: true, debug: false, find: 'keys, headphones, water bottle' };
 const S = Object.assign({}, DEF, Store.loadJSON('nv-settings', {}));
 let SRC = mergeSources(Store.loadJSON('nv-sources', null));
 const READY = Store.loadJSON('nv-ready', {});
@@ -166,9 +166,10 @@ const confirmed = t => t.hits >= 2 || t.score > 0.62;
 
 // ---------------- camera, geometry, zoom ----------------
 async function startCamera() {
+  const R = { '720': [1280, 720], '1080': [1920, 1080], '4k': [3840, 2160] }[S.camRes] || [1920, 1080];
   const tries = [
-    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } } },
-    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: R[0] }, height: { ideal: R[1] }, frameRate: { ideal: 30 } } },
+    { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
     { audio: false, video: true }
   ];
   let err;
@@ -360,6 +361,7 @@ function matchThing(emb) {
 async function ensureIdentifier() {
   if (!S.id) return;
   const id = SRC.clip[S.clip] || SRC.clip.b32;
+  markStage('identifier');
   try {
     await AI.lib(SRC.transformers);
     await AI.loadClip(id, f => loadProgress('clip', 'Identifier', f));
@@ -368,8 +370,8 @@ async function ensureIdentifier() {
     loadProgress('labels', '', 1);
     markReady('clip_' + S.clip);
     tracker.tracks.forEach(t => t.idAt = 0);
-    updateStatus();
-  } catch (e) { loadProgress('clip', '', 1); loadProgress('labels', '', 1); toast('Identifier failed to load: ' + errMsg(e), 6000); }
+    updateStatus(); markStage('running');
+  } catch (e) { markStage('running'); loadProgress('clip', '', 1); loadProgress('labels', '', 1); toast('Identifier failed to load: ' + errMsg(e), 6000); }
 }
 
 // ---------------- Find (open vocabulary) ----------------
@@ -385,8 +387,9 @@ async function findJob(now) {
   } catch (e) { console.warn('find', e); } finally { jobs.find = false; }
 }
 async function ensureFind() {
-  try { await AI.lib(SRC.transformers); await AI.loadOwl(SRC.owl, f => loadProgress('owl', 'Find model', f)); loadProgress('owl', '', 1); markReady('owl'); }
-  catch (e) { loadProgress('owl', '', 1); toast('Find model failed: ' + errMsg(e), 6000); }
+  markStage('find model');
+  try { await AI.lib(SRC.transformers); await AI.loadOwl(SRC.owl, f => loadProgress('owl', 'Find model', f)); loadProgress('owl', '', 1); markReady('owl'); markStage('running'); }
+  catch (e) { markStage('running'); loadProgress('owl', '', 1); toast('Find model failed: ' + errMsg(e), 6000); }
 }
 
 // ---------------- depth & distance ----------------
@@ -402,8 +405,9 @@ async function depthJob(now) {
   } catch (e) { console.warn('depth', e); } finally { jobs.depth = false; }
 }
 async function ensureDepth() {
-  try { await AI.lib(SRC.transformers); await AI.loadDepth(SRC.depth, f => loadProgress('depth', 'Depth model', f)); loadProgress('depth', '', 1); markReady('depth'); }
-  catch (e) { loadProgress('depth', '', 1); toast('Depth model failed: ' + errMsg(e), 6000); }
+  markStage('depth model');
+  try { await AI.lib(SRC.transformers); await AI.loadDepth(SRC.depth, f => loadProgress('depth', 'Depth model', f)); loadProgress('depth', '', 1); markReady('depth'); markStage('running'); }
+  catch (e) { markStage('running'); loadProgress('depth', '', 1); toast('Depth model failed: ' + errMsg(e), 6000); }
 }
 function nearAt(x, y) {
   if (!depthMap) return null;
@@ -800,7 +804,7 @@ $('#btnLabels').onclick = () => { renderLabels(); openSheet('#sheetLabels'); };
 function renderSettings() {
   $('#sDet').innerHTML = Object.entries(DET_INFO).map(([k, v]) => `<option value="${k}">${v.name} (${v.sub.split(' · ')[0].replace('EfficientDet-', '')}${k === 'lite2f32' ? ' FP32' : ''})</option>`).join('');
   $('#sDet').value = S.det; $('#sConf').value = S.conf; $('#sConfOut').textContent = Math.round(S.conf * 100) + '%';
-  $('#sCap').value = String(S.cap); $('#sAuto').checked = S.auto; $('#sId').checked = S.id; $('#sClip').value = S.clip;
+  $('#sCap').value = String(S.cap); $('#sCam').value = S.camRes; $('#sAuto').checked = S.auto; $('#sId').checked = S.id; $('#sClip').value = S.clip;
   $('#sStrict').value = S.strict; $('#sStrictOut').textContent = Math.round(S.strict * 100) + '%';
   $('#sOutline').checked = S.outline; $('#sFaceMesh').checked = S.faceMesh; $('#sMemory').checked = S.memory;
   $('#sUrls').value = JSON.stringify(SRC, null, 1);
@@ -809,6 +813,7 @@ function renderSettings() {
 $('#sDet').onchange = e => useDetector(e.target.value);
 $('#sConf').oninput = e => { S.conf = +e.target.value; $('#sConfOut').textContent = Math.round(S.conf * 100) + '%'; saveS(); };
 $('#sCap').onchange = e => { S.cap = +e.target.value; saveS(); };
+$('#sCam').onchange = e => { S.camRes = e.target.value; saveS(); if (running) restartCamera(); };
 $('#sAuto').onchange = e => { S.auto = e.target.checked; saveS(); };
 $('#sId').onchange = e => { S.id = e.target.checked; saveS(); if (S.id) ensureIdentifier(); updateStatus(); };
 $('#sClip').onchange = e => { S.clip = e.target.value; saveS(); toast('Switching identifier model…'); ensureIdentifier(); };
@@ -986,14 +991,26 @@ $('#btnDownloadAll').onclick = async () => {
 // ---------------- start ----------------
 async function start() {
   $('#startNote').textContent = 'Asking for the camera…';
+  if (SAFE) {
+    S.det = 'lite0'; S.id = false; S.camRes = '720'; S.mode = 'detect'; S.far = false; S.dist = false; saveS();
+    if (SAFE === 'detector') MP.setPreferCPU(true);
+    if (['identifier', 'labels'].includes(SAFE)) AI.setForceWasm(true);
+  }
+  markStage('camera');
   try { await startCamera(); }
   catch (e) { $('#startNote').textContent = 'Camera unavailable: ' + (e.message || e.name) + '. This app needs an https:// address and camera permission.'; return; }
   $('#start').style.display = 'none'; running = true; resize(); updateStatus();
+  markStage('detector');
   await useDetector(S.det);
-  if (S.id) ensureIdentifier();
-  if (S.dist) ensureDepth();
-  setMode(S.mode);
+  markStage('running');
+  if (SAFE) toast('Safe mode: last time the app closed while loading the ' + SAFE + '. Fast detector only, identifier off. Turn things back on in Settings one at a time.', 9000);
+  setTimeout(() => { if (S.id) ensureIdentifier(); }, 2500);
+  setTimeout(() => { if (S.dist) ensureDepth(); setMode(S.mode); }, S.id ? 6000 : 1500);
 }
+// Crash guard: remember which step was loading; if the page dies there, the next start uses safe mode.
+function markStage(s) { Store.saveJSON('nv-boot', { stage: s, t: Date.now() }); clearTimeout(markStage.ok); if (s === 'running') markStage.ok = setTimeout(() => Store.saveJSON('nv-boot', { stage: 'ok', t: Date.now() }), 12000); }
+const BOOT = Store.loadJSON('nv-boot', null);
+const SAFE = BOOT && BOOT.stage && BOOT.stage !== 'ok' && BOOT.stage !== 'running' ? BOOT.stage : false;
 $('#btnStart').onclick = start;
 
 (async function boot() {
@@ -1006,6 +1023,7 @@ $('#btnStart').onclick = start;
   resize(); requestAnimationFrame(draw); schedule(); updateStatus();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
   addEventListener('online', updateStatus); addEventListener('offline', updateStatus);
-  try { const p = await navigator.permissions?.query({ name: 'camera' }); if (p?.state === 'granted') start(); } catch {}
+  if (SAFE) $('#startNote').textContent = 'Last time the app closed while loading the ' + SAFE + '. It will start in safe mode.';
+  if (!window.isSecureContext) $('#startNote').textContent = 'Open this page from an https:// address so the camera can work.';
   window.__nv = { S, tracker, stats, decide, NAMES: () => NAMES, AI, MP };
 })();

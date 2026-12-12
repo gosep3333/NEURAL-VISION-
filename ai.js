@@ -44,7 +44,7 @@ async function tryLoad(fn, attempts) {
   throw err || new Error('model failed to load');
 }
 async function attemptsFor(kind) {
-  const dev = await webgpuDevice();
+  const dev = forceWasm ? 'wasm' : await webgpuDevice();
   const list = [];
   if (dev === 'webgpu') list.push({ device: 'webgpu', dtype: kind === 'florence' ? { embed_tokens: 'fp16', vision_encoder: 'fp16', encoder_model: 'q4', decoder_model_merged: 'q4' } : 'fp16' });
   if (dev === 'webgpu' && kind === 'depth') list.push({ device: 'webgpu', dtype: 'fp32' });
@@ -79,7 +79,8 @@ function normRows(arr, D) {
 
 // ---------------- CLIP identifier ----------------
 export const clip = { ready: false, loading: false, id: null, D: 0, N: 0, emb: null, ms: 0, textReady: false };
-let tok = null, proc = null, vis = null, txt = null, clipPromise = null;
+let tok = null, proc = null, vis = null, txt = null, clipPromise = null, clipAttempt = null, forceWasm = false;
+export function setForceWasm(v) { forceWasm = !!v; }
 
 export async function loadClip(id, onProgress) {
   if (clip.ready && clip.id === id) return clip;
@@ -91,12 +92,8 @@ export async function loadClip(id, onProgress) {
     const pcb = progressAgg(onProgress);
     tok = await T.AutoTokenizer.from_pretrained(id);
     proc = await T.AutoProcessor.from_pretrained(id);
-    const r = await tryLoad(async a => {
-      const v = await T.CLIPVisionModelWithProjection.from_pretrained(id, { ...a, progress_callback: pcb });
-      try { const t = await T.CLIPTextModelWithProjection.from_pretrained(id, { ...a, progress_callback: pcb }); return [v, t]; }
-      catch (e) { try { await v.dispose(); } catch {} throw e; }
-    }, await attemptsFor('clip'));
-    [vis, txt] = r.m;
+    const r = await tryLoad(a => T.CLIPVisionModelWithProjection.from_pretrained(id, { ...a, progress_callback: pcb }), await attemptsFor('clip'));
+    vis = r.m; clipAttempt = r.a;
     info.device = r.a.device; info.clipId = id; info.clipDtype = String(r.a.dtype);
     clip.ready = true; clip.loading = false;
     return clip;
@@ -108,7 +105,13 @@ async function disposeClip() {
   vis = txt = tok = proc = null; clip.ready = false; clip.textReady = false; clip.emb = null; clip.N = 0;
 }
 
+async function textModel(onProgress) {
+  if (!txt) txt = await T.CLIPTextModelWithProjection.from_pretrained(clip.id, { ...clipAttempt, progress_callback: progressAgg(onProgress) });
+  return txt;
+}
+export async function freeText() { try { await txt?.dispose(); } catch {} txt = null; }
 async function textEmbed(texts) {
+  await textModel();
   const inputs = tok(texts, { padding: true, truncation: true });
   const { text_embeds } = await txt(inputs);
   const D = text_embeds.dims[text_embeds.dims.length - 1];
@@ -122,21 +125,23 @@ export async function buildLabels(names, onProgress) {
   const key = 'temb:' + clip.id + ':' + hashStr(names.join('\n'));
   const cached = await Store.get(key);
   if (cached && cached.N === names.length) { clip.emb = cached.emb; clip.D = cached.D; clip.N = cached.N; clip.textReady = true; onProgress?.(1); return true; }
-  const B = 48; let D = 0, out = null;
+  await textModel(f => onProgress?.(f * 0.3));
+  const B = 32; let D = 0, out = null;
   for (let i = 0; i < names.length; i += B) {
     const batch = names.slice(i, i + B).map(n => 'a photo of a ' + n + '.');
     const r = await textEmbed(batch);
     if (!out) { D = r.D; out = new Float32Array(names.length * D); }
     out.set(r.data, i * D);
-    onProgress?.(Math.min(1, (i + B) / names.length));
+    onProgress?.(0.3 + 0.7 * Math.min(1, (i + B) / names.length));
     await new Promise(r => setTimeout(r, 0));
   }
   clip.emb = out; clip.D = D; clip.N = names.length; clip.textReady = true;
   for (const k of await Store.keys()) if (String(k).startsWith('temb:' + clip.id + ':')) await Store.del(k);
   await Store.set(key, { emb: out, D, N: names.length });
+  await freeText();
   return true;
 }
-export async function embedTexts(names) { return (await textEmbed(names.map(n => 'a photo of a ' + n + '.'))).data; }
+export async function embedTexts(names) { const r = (await textEmbed(names.map(n => 'a photo of a ' + n + '.'))).data; await freeText(); return r; }
 
 export async function embedImage(canvas) {
   const t0 = performance.now();

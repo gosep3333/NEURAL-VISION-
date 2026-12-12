@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Neuronal Vision</title>
+<meta name="description" content="Real-time on-device object detection and identification with your phone camera. Works offline once installed.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#07090a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Neuronal Vision">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{--bg:#07090a;--panel:rgba(16,19,20,.86);--line:rgba(255,255,255,.12);--ink:#f2f5f0;--dim:#9aa39c;--acc:#c6f35a;--warn:#ffb347;--bad:#ff6b6b;--safe-t:env(safe-area-inset-top);--safe-b:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:fixed;inset:0;overflow:hidden;background:#000;touch-action:none}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:50% 50%}
+#overlay,#freeze{position:absolute;inset:0;width:100%;height:100%}
+#freeze{display:none;object-fit:cover}
+.top{position:fixed;left:0;right:0;top:0;padding:calc(var(--safe-t) + 8px) 14px 8px;display:flex;align-items:center;gap:8px;pointer-events:none;background:linear-gradient(#000a,#0000)}
+.top>*{pointer-events:auto}
+.brand{font-weight:700;letter-spacing:-.01em;font-size:17px;white-space:nowrap;flex:none}
+.brand b{color:var(--acc)}
+.pill{margin-left:auto;padding:5px 10px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:12.5px;color:var(--dim);max-width:48vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pill.ok{color:var(--acc)}.pill.warn{color:var(--warn)}
+.ibtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;font-size:13px;font-weight:700}
+.ibtn.on{color:#0b0d0a;background:var(--acc);border-color:var(--acc)}
+#debug{position:fixed;left:10px;top:calc(var(--safe-t) + 58px);padding:8px 10px;border-radius:12px;background:rgba(0,0,0,.62);font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre;color:#d9f7a8;display:none;pointer-events:none;max-width:calc(100vw - 20px);overflow:hidden}
+#toasts{position:fixed;left:50%;top:calc(var(--safe-t) + 60px);transform:translateX(-50%);display:grid;gap:6px;width:min(92vw,420px);pointer-events:none;z-index:40}
+.toast{padding:9px 12px;border-radius:12px;background:var(--panel);border:1px solid var(--line);font-size:13.5px;animation:tin .25s ease}
+@keyframes tin{from{opacity:0;transform:translateY(-6px)}}
+</style>
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="freeze"></canvas>
+  <canvas id="overlay"></canvas>
+</div>
+<header class="top">
+  <div class="brand">Neuronal <b>Vision</b></div>
+  <div class="pill" id="status">Starting…</div>
+  <button class="ibtn" id="btnDebug" aria-label="Toggle debug overlay">fps</button>
+</header>
+<div id="debug"></div>
+<div id="toasts"></div>
+
+<style>
+.bottom{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(var(--safe-b) + 12px);background:linear-gradient(#0000,#000c 40%);display:grid;gap:10px}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:8px 14px;border-radius:99px;border:1px solid var(--line);background:var(--panel);font-size:14px;font-weight:600}
+.chip.on{background:var(--acc);color:#0b0d0a;border-color:var(--acc)}
+.chip.tog.on{background:#fff;color:#000;border-color:#fff}
+#findBar{display:none;gap:8px}
+#findBar.show{display:flex}
+#findBar input{flex:1;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px}
+.zoom{display:flex;align-items:center;gap:10px}
+.zoom output{width:48px;text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{flex:1;accent-color:var(--acc);height:32px}
+.actions{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.actions .ibtn{width:48px;height:48px;border-radius:14px;font-size:20px}
+.actions .l{justify-self:start;display:flex;gap:8px}.actions .r{justify-self:end;display:flex;gap:8px}
+#btnSnap{width:74px;height:74px;border-radius:50%;border:4px solid #fff;background:radial-gradient(circle,var(--acc) 0 52%,transparent 54%);box-shadow:0 0 0 2px #0006}
+#btnSnap.live{background:radial-gradient(circle,#fff 0 52%,transparent 54%)}
+.svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<nav class="bottom" id="bottom">
+  <div class="chips" id="modes">
+    <button class="chip on" data-mode="detect">Detect</button>
+    <button class="chip" data-mode="find">Find</button>
+    <button class="chip" data-mode="people">People</button>
+    <button class="chip" data-mode="dots">Dot projector</button>
+    <button class="chip tog" id="tFar">Far mode</button>
+    <button class="chip tog" id="tDepth">Distance</button>
+  </div>
+  <form id="findBar"><input id="findInput" placeholder="Type what to find: keys, headphones, red mug" autocomplete="off" enterkeyhint="search"><button class="chip on" type="submit">Find</button></form>
+  <div class="zoom"><span class="dim">Zoom</span><input type="range" id="zoom" min="1" max="10" step="0.1" value="1" aria-label="Zoom"><output id="zoomOut">1.0×</output></div>
+  <div class="actions">
+    <div class="l"><button class="ibtn" id="btnHistory" aria-label="Memory and history"><svg class="svg" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button><button class="ibtn" id="btnThings" aria-label="My things and people"><svg class="svg" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></button></div>
+    <button id="btnSnap" class="live" aria-label="Snap: analyze this frame at maximum accuracy"></button>
+    <div class="r"><button class="ibtn" id="btnCompare" aria-label="Compare models"><svg class="svg" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button><button class="ibtn" id="btnSettings" aria-label="Settings"><svg class="svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
+  </div>
+</nav>
+
+<style>
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:86vh;overflow:auto;background:#0e1112;border-top:1px solid var(--line);border-radius:22px 22px 0 0;padding:16px 16px calc(var(--safe-b) + 18px);transform:translateY(105%);transition:transform .28s ease;z-index:30;-webkit-user-select:text;user-select:text;overscroll-behavior:contain}
+.sheet.open{transform:none}
+.sheet h2{margin:0;font-size:22px;letter-spacing:-.01em}
+.sheet h3{margin:20px 0 8px;font-size:15px;color:var(--acc)}
+.shead{display:flex;align-items:center;gap:10px;position:sticky;top:-16px;background:#0e1112;padding:6px 0 10px;z-index:1}
+.shead .ibtn{margin-left:auto}
+.row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row label{flex:1}
+.row small,.dim{color:var(--dim)}
+.row select,.row input[type=text],.row input[type=number]{height:40px;border-radius:10px;border:1px solid var(--line);background:#171b1c;padding:0 10px;font-size:16px;max-width:55%}
+.sw{appearance:none;width:50px;height:30px;border-radius:99px;background:#2a2f30;position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw:checked{background:var(--acc)}.sw:checked::after{transform:translateX(20px)}
+.btn{min-height:44px;padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:#1b2021;font-weight:600}
+.btn.pri{background:var(--acc);color:#0b0d0a;border-color:var(--acc)}
+.btn.bad{color:var(--bad)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500}
+tr.best td{background:#c6f35a14}
+tr.best td:first-child{box-shadow:inset 3px 0 var(--acc)}
+.bar{height:6px;border-radius:9px;background:#252b2c;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--acc);width:0}
+textarea{width:100%;min-height:120px;border-radius:10px;border:1px solid var(--line);background:#171b1c;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace}
+.list{display:grid;gap:8px}
+.item{display:flex;gap:10px;align-items:center;padding:8px;border-radius:12px;background:#151a1b}
+.item img,.item canvas{width:52px;height:52px;border-radius:9px;object-fit:cover;flex:none;background:#000}
+.item .t{flex:1}.item b{display:block}
+.note{font-size:13px;color:var(--dim);margin:8px 0}
+.ready{color:var(--acc)}.notready{color:var(--dim)}
+</style>
+
+<section class="sheet" id="sheetSettings" aria-label="Settings">
+  <div class="shead"><h2>Settings</h2><button class="ibtn" data-close>✕</button></div>
+  <h3>Detection</h3>
+  <div class="row"><label for="sDet">Detector<br><small>Bigger = more accurate, slower</small></label><select id="sDet"></select></div>
+  <div class="row"><label for="sConf">Minimum confidence <output id="sConfOut"></output></label><input type="range" id="sConf" min="0.15" max="0.85" step="0.01" style="max-width:45%"></div>
+  <div class="row"><label for="sCap">Analysis resolution<br><small>Higher helps small and far objects</small></label><select id="sCap"><option value="960">960 px</option><option value="1280">1280 px</option><option value="1600">1600 px</option><option value="1920">1920 px</option></select></div>
+  <div class="row"><label for="sAuto">Auto-fallback<br><small>Lighten features if the phone slows down</small></label><input type="checkbox" class="sw" id="sAuto"></div>
+  <h3>Identifier (3,000+ labels)</h3>
+  <div class="row"><label for="sId">Identify objects<br><small>Names what the detector finds, says “unsure” instead of guessing</small></label><input type="checkbox" class="sw" id="sId"></div>
+  <div class="row"><label for="sClip">Identifier model</label><select id="sClip"><option value="b32">Standard (CLIP B/32)</option><option value="b16">Max accuracy (CLIP B/16)</option></select></div>
+  <div class="row"><label for="sStrict">Strictness <output id="sStrictOut"></output><br><small>Higher = fewer specific names, fewer mistakes</small></label><input type="range" id="sStrict" min="0" max="1" step="0.05" style="max-width:45%"></div>
+  <h3>Visuals</h3>
+  <div class="row"><label for="sOutline">Object dots in Dot projector</label><input type="checkbox" class="sw" id="sOutline"></div>
+  <div class="row"><label for="sFaceMesh">Face mesh and hands in Dot projector</label><input type="checkbox" class="sw" id="sFaceMesh"></div>
+  <div class="row"><label for="sMemory">Remember where things were seen</label><input type="checkbox" class="sw" id="sMemory"></div>
+  <h3>Offline</h3>
+  <div id="offlineList" class="list"></div>
+  <p class="note" id="storageNote"></p>
+  <div class="btns"><button class="btn pri" id="btnDownloadAll">Download everything for offline</button></div>
+  <div class="bar"><i id="dlBar"></i></div>
+  <p class="note" id="dlNote"></p>
+  <h3>Tools</h3>
+  <div class="btns"><button class="btn" id="btnEval">Accuracy test</button><button class="btn" id="btnFaces">People I know</button><button class="btn" id="btnLabels">Label list</button></div>
+  <h3>Advanced</h3>
+  <p class="note">Model sources. Change only if a model fails to load.</p>
+  <textarea id="sUrls" spellcheck="false"></textarea>
+  <div class="btns"><button class="btn" id="btnSaveUrls">Save sources</button><button class="btn bad" id="btnReset">Reset app data</button></div>
+  <p class="note">Neuronal Vision 2.0 · everything runs on this phone, nothing is uploaded.</p>
+</section>
+
+<section class="sheet" id="sheetCompare" aria-label="Compare models">
+  <div class="shead"><h2>Compare models</h2><button class="ibtn" data-close>✕</button></div>
+  <p class="note">Speeds are measured on this phone with the current camera view. Reference score is the published COCO accuracy (mAP); higher is better.</p>
+  <table><thead><tr><th>Model</th><th>Size</th><th>This phone</th><th>Score</th></tr></thead><tbody id="cmpBody"></tbody></table>
+  <div class="btns"><button class="btn pri" id="btnBestFit">Find best fit</button><button class="btn" id="btnBench">Test all</button></div>
+  <p class="note" id="cmpNote"></p>
+</section>
+
+<section class="sheet" id="sheetHistory" aria-label="Memory">
+  <div class="shead"><h2>Memory</h2><button class="ibtn" data-close>✕</button></div>
+  <div class="row"><input type="text" id="histSearch" placeholder="Search: keys, laptop…" style="max-width:100%;flex:1"></div>
+  <div class="list" id="histList"></div>
+  <div class="btns"><button class="btn bad" id="btnClearHist">Clear history</button></div>
+</section>
+
+<section class="sheet" id="sheetThings" aria-label="My things">
+  <div class="shead"><h2>My things</h2><button class="ibtn" data-close>✕</button></div>
+  <p class="note">Tap any object in the camera view, then “Teach as my thing”, to make it recognize your own things (your keys, your dog). Stored only on this phone.</p>
+  <div class="list" id="thingsList"></div>
+</section>
+
+<section class="sheet" id="sheetFaces" aria-label="People I know">
+  <div class="shead"><h2>People I know</h2><button class="ibtn" data-close>✕</button></div>
+  <p class="note">Optional face recognition in People mode. Only add people who agreed. Face data stays only on this phone. Unknown faces are just labelled “person”.</p>
+  <div class="row"><input type="text" id="faceName" placeholder="Name" style="max-width:100%;flex:1"></div>
+  <div class="row"><label><input type="checkbox" id="faceConsent"> This person agreed to be recognized</label></div>
+  <div class="btns"><label class="btn pri" for="faceFiles">Add photos of this person</label><input type="file" id="faceFiles" accept="image/*" multiple hidden></div>
+  <p class="note" id="faceNote"></p>
+  <div class="list" id="faceList"></div>
+</section>
+
+<section class="sheet" id="sheetEval" aria-label="Accuracy test">
+  <div class="shead"><h2>Accuracy test</h2><button class="ibtn" data-close>✕</button></div>
+  <p class="note">Pick labelled photos. Name each file after what is in it (cup-1.jpg, golden-retriever.jpg). The app runs the detector and identifier on each and scores the answers.</p>
+  <div class="btns"><label class="btn pri" for="evalFiles">Choose test photos</label><input type="file" id="evalFiles" accept="image/*" multiple hidden></div>
+  <div class="bar"><i id="evalBar"></i></div>
+  <div id="evalSummary"></div>
+  <div class="list" id="evalList"></div>
+</section>
+
+<section class="sheet" id="sheetLabels" aria-label="Labels">
+  <div class="shead"><h2>Label list</h2><button class="ibtn" data-close>✕</button></div>
+  <p class="note" id="labelsNote"></p>
+  <div class="row"><input type="text" id="labelSearch" placeholder="Search labels" style="max-width:100%;flex:1"></div>
+  <div id="labelHits" class="note"></div>
+  <h3>Extra labels</h3>
+  <p class="note">Add your own, one per line. They join the identifier list.</p>
+  <textarea id="extraLabels" spellcheck="false"></textarea>
+  <div class="btns"><button class="btn pri" id="btnSaveLabels">Save labels</button></div>
+</section>
+
+<style>
+#tapCard{position:fixed;left:12px;right:12px;bottom:calc(var(--safe-b) + 12px);background:#0e1112f5;border:1px solid var(--line);border-radius:20px;padding:14px;display:none;z-index:25;max-height:70vh;overflow:auto}
+#tapCard.open{display:block}
+#tapCard .hd{display:flex;gap:12px;align-items:center}
+#tapCard canvas{width:84px;height:84px;border-radius:14px;background:#000;flex:none}
+#tapCard h4{margin:0;font-size:20px;line-height:1.15}
+.cand{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:15px}
+.cand span:last-child{color:var(--dim);font-variant-numeric:tabular-nums}
+#tapDesc{margin:10px 0 0;font-size:15px}
+#snapBar{position:fixed;left:12px;right:12px;bottom:calc(var(--safe-b) + 12px);background:#0e1112f5;border:1px solid var(--line);border-radius:20px;padding:14px;display:none;z-index:24;max-height:48vh;overflow:auto}
+#snapBar.open{display:block}
+#start{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:28px;background:radial-gradient(120% 80% at 50% 20%,#1a2410 0,#07090a 60%)}
+#start .in{max-width:420px;display:grid;gap:16px}
+#start h1{margin:0;font-size:44px;line-height:1.02;letter-spacing:-.03em}
+#start h1 b{color:var(--acc)}
+#start p{margin:0;color:var(--dim);font-size:16px}
+#start .btn{font-size:17px;min-height:54px}
+.dotsart{height:120px;position:relative}
+.dotsart i{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc);animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25;transform:scale(.6)}}
+</style>
+<div id="tapCard" role="dialog" aria-label="Identification">
+  <div class="hd"><canvas id="tapThumb" width="168" height="168"></canvas><div><h4 id="tapTitle">Identifying…</h4><div class="dim" id="tapSub"></div></div></div>
+  <div id="tapCands"></div>
+  <p id="tapDesc" class="dim"></p>
+  <div class="btns"><button class="btn" id="btnDescribe">What is this?</button><button class="btn" id="btnTeach">Teach as my thing</button><button class="btn" id="btnTapClose">Close</button></div>
+</div>
+<div id="snapBar" role="dialog" aria-label="Snap results">
+  <div class="shead" style="top:0;background:transparent"><h2 style="font-size:18px">Snap results</h2><button class="ibtn" id="btnSnapClose">✕</button></div>
+  <div id="snapList" class="list"><p class="note">Analyzing at maximum accuracy…</p></div>
+</div>
+<div id="start">
+  <div class="in">
+    <div class="dotsart" id="dotsart"></div>
+    <h1>Neuronal<br><b>Vision</b></h1>
+    <p>Live object detection and identification with your camera. Everything runs on this phone, nothing is uploaded, and it works offline after the first load.</p>
+    <button class="btn pri" id="btnStart">Start camera</button>
+    <p class="note" id="startNote"></p>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
